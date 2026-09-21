@@ -136,15 +136,27 @@ class FedRef(flwr.server.strategy.FedAvg):
         # Δθ_r^ref = θ_{r+1}^ref - θ_r^ref
         delta_theta_ref = [r - t0 for r, t0 in zip(ref_ndarrays, self.theta0_ref)]
 
-        # 6. Server-side Bayesian Fine-Tuning (Eq. 14) 실행
-        # F_ref = Likelihood(데이터평균) + λ^g * ||Δθ^g - Δθ^ref||^2
-        # 이를 θ^g에 대해 미분하여 1 step Gradient Descent 보정 적용
+        # 6. Server-side Bayesian Fine-Tuning (Eq. 18, 19) 실행
         corrected_ndarrays = []
         for g, d_g, d_ref in zip(aggregated_ndarrays, delta_theta_g, delta_theta_ref):
-            # Regularization 항의 그래디언트: 2 * λ^g * (Δθ^g - Δθ^ref)
-            reg_gradient = 2 * self.args.lda * np.sqrt(np.dot(d_g, d_ref))
-            # 1 step Gradient Descent 보정
-            corrected_layer = g - self.args.lr * (abs(delta_F)+reg_gradient)
+            
+            # ① L2 정규화의 벡터 그래디언트 (형상 유지: e.g., (32, 3, 3, 3))
+            # 이 벡터는 '참조 모델의 궤적(d_ref)으로부터 너무 멀어지지 마라'는 방향(Direction)을 제시합니다.
+            reg_gradient = 2 * self.args.lda * (d_g - d_ref)
+            
+            # ② delta_F (스칼라)가 너무 크거나 작을 수 있으므로, 
+            # 이를 전체 레이어 가중치 업데이트의 '동적 스케일(Dynamic Weighting Factor)'로 활용합니다.
+            # 예: 손실이 급증(delta_F > 0)할수록 보정 강도를 높이되, 부호나 크기를 조절
+            # (만약 delta_F가 음수이거나 drift가 미미하다면 delta_F 스케일을 0 이상으로 클리핑)
+            drift_scale = max(0.0, delta_F) 
+            
+            # ③ 스칼라 스케일(drift_scale)과 벡터 방향(reg_gradient)을 곱해주면 
+            # 형상((32, 3, 3, 3))을 완벽히 유지하는 '최종 보정 텐서'가 완성됩니다.
+            # 여기에 학습률(lr)을 곱해줍니다.
+            correction_tensor = self.args.lr * (drift_scale * reg_gradient)
+            
+            # ④ 최종 레이어 업데이트 (θ^g - 보정항)
+            corrected_layer = g - correction_tensor
             corrected_ndarrays.append(corrected_layer)
 
         # 7. 차기 라운드를 위한 상태 변수 갱신
