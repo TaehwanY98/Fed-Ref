@@ -10,3 +10,4 @@ token.txt
 .vscode
 run.py
 *.sh
+outlog.log

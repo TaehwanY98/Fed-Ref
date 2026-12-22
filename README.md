@@ -1,12 +1,13 @@
-﻿## Fed-Ref: Effective Unbounded Drift Control in Heterogeneous Federated Learning: Bayesian Fine-Tuning Using a Reference Model
+﻿## FedRef: Effective Drift Control in Heterogeneous Federated Learning via Reference Model Bayesian Fine-Tuning
 
 ### Abstract
-Federated learning (FL) enables collaborative model training across distributed clients while preserving data privacy. However, data and system heterogeneity often induce unbounded drift in model updates due to each clients' different multiple local steps, partial participation, and unbounded dynamics in model updates. These challenges severely degrade predictive performance, exacerbate catastrophic forgetting, and hinder global optimization forward to optimal updates. Related works (AdaBest, FedEve, A-FedPD) defined dual drift problems and proposed each regularization term to client optimization process. However, in aspect of temporal unbounded drift, they generally reflect last round temporal drift to client optimization while forgets prior temporal unbounded drift. To address these limitations, we propose FedRef, a robust optimization framework that leverages a reference model generalized from prior global models via Bayesian fine-tuning. FedRef integrates a Maximum A Posteriori (MAP)-based regularization mechanism that calibrates global updates toward a temporally aggregated reference model, thereby effectively controlling unbounded drift and maximizing empirical stability.
-Moreover, unlike prior approaches that rely on complex client-side optimization heuristics, FedRef achieves superior generalization to reflect recency weighting by seamlessly blending a robust probabilistic prior with global likelihood optimization. By maintaining a temporal moving average centered on previous global trajectories, the proposed framework provides a highly reliable optimization anchor that effectively counteracts misleading updates under extreme unbounded drift settings. Extensive experiments on image classification (FEMNIST, CINIC-10) and medical image segmentation (FeTS2022) demonstrate that FedRef yields superior predictive performance, and higher F1-scores, even under severe non-IID conditions. These results highlight FedRef as an exceptionally efficient and stable framework to address unbounded drift in model updates and achieve high-fidelity generalization including prior round global models' available information in heterogeneous real-world FL scenarios.
+Federated learning (FL) enables collaborative model training across distributed clients while preserving data privacy. However, data and system heterogeneity often induce unbounded drift in model updates due to each clients' different multiple local steps, partial participation, and unbounded dynamics in model updates. These challenges severely degrade predictive performance, exacerbate catastrophic forgetting, and hinder global optimization forward to optimal updates. Related works (AdaBest, FedEve, A-FedPD) defined dual drift problems and proposed each regularization term to client optimization process. However, in the context of temporal unbounded drift, AdaBest, FedEve, A-FedPD generally reflect only the last round's drift during client-side optimization, thereby discarding historical drift patterns from earlier rounds. To mitigate this forgetting issue, we exploit the self-attention mechanism inherent in the encoder-decoder architecture directly for Bayesian fine-tuning, while normalizing historical global checkpoints to select a reference model that anchors the Bayesian fine-tuning prior. Together, these mechanisms mitigate catastrophic forgetting and bound cumulative drift over time. Extensive experiments on image classification (FEMNIST, CINIC-10) and medical image segmentation (FeTS2022) demonstrate that FedRef yields superior predictive performance, and higher F1-scores, even under severe non-IID conditions. These results highlight FedRef as an exceptionally efficient and stable framework to address unbounded drift in model updates and achieve high-fidelity generalization including prior round global models' available information in heterogeneous real-world FL scenarios.
 
 ### Overview of our proposed FedRef system 
 <img src="./res/FedRef.png" alt="overview-fedref" width="auto"/>
 
+### Bayesian Fine-Tuning
+<img src="./res/bayesian_fine_tuning_mechanism.png" alt="overview-fedref" width="auto"/>
 
 ### Settings
 | Environment set  | Settings for detail                             |
@@ -21,15 +22,7 @@ Moreover, unlike prior approaches that rely on complex client-side optimization 
 ### Result
 
 #### FEMNIST:
-__Unbounded Drift Penalty 20%__
-<img src="./res/femnist/degrade0.2/output.png" alt="In FEMNIST, model updates performances" width="auto"/>
-__Unbounded Drift Penalty 40%__
-<img src="./res/femnist/degrade0.4/output.png" alt="In FEMNIST, model updates performances" width="auto"/>
-__Unbounded Drift Penalty 80%__
-<img src="./res/femnist/degrade0.8/output.png" alt="In FEMNIST, model updates performances" width="auto"/>
-
-__Unbounded Drift Penalty 80%__: Ablation Study
-<img src="./res/femnist/ablation/output.png" alt="Ablation Study in FEMNIST" width="auto"/>
+will be updated
 
 #### CINIC-10:
 will be updated
