@@ -61,10 +61,12 @@ focalLoss = smp.losses.FocalLoss(
 )
 
 class CustomFocalDiceLoss(nn.Module):
-    def __init__(self, *args, **kwargs):
+    def __init__(self, dice_ratio:float, focal_ratio:float, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.dice_ratio=dice_ratio
+        self.focal_ratio=focal_ratio
     def forward(self, x, y):
-        return diceLoss.to(DEVICE)(x, y) + focalLoss.to(DEVICE)(x, y)
+        return self.dice_ratio*diceLoss.to(DEVICE)(x, y) + self.focal_ratio*focalLoss.to(DEVICE)(x, y)
     
 if args.mode !="fedref":
     if args.type == "fets":
@@ -94,11 +96,11 @@ elif args.mode =="fedref":
  
 
 if args.type == "fets":
-    lossf = CustomFocalDiceLoss().to(DEVICE)
+    lossf = CustomFocalDiceLoss(dice_ratio=0.6, focal_ratio=0.4).to(DEVICE)
 elif args.type == "femnist":
-    lossf = AsymmetricLoss().to(DEVICE)
+    lossf = AsymmetricLoss(gamma_pos=1, gamma_neg=4).to(DEVICE)
 elif args.type == "cinic10":
-    lossf = AsymmetricLoss().to(DEVICE)
+    lossf = AsymmetricLoss(gamma_pos=1, gamma_neg=4).to(DEVICE)
 
 
 if args.type == "fets":

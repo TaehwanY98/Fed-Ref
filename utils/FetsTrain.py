@@ -157,7 +157,8 @@ def valid(net, valid_loader, e, lossf, DEVICE, threshold=0.5):
         Y = torch.stack([s["y"] if isinstance(s["y"], torch.Tensor) else torch.as_tensor(s["y"])for s in sample])
     
         out_logit, out_att = net(X.type(float32).unsqueeze(0).to(DEVICE)) 
-    
+
+        
         losses += lossf(out_logit.type(float32).to(DEVICE), Y.type(int64).to(DEVICE)).item()
         
         out_logit = out_logit.sigmoid()

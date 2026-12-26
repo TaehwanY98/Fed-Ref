@@ -26,4 +26,4 @@ class KLDLoss(nn.Module):
         else:
             target_dist = target.float()
 
-        return self.kl_fn(log_preds, target_dist)
+        return self.kl_fn(log_preds, target_dist).sigmoid()
