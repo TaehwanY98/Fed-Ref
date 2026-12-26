@@ -1,13 +1,9 @@
 from typing import Dict, List, Optional, Tuple
 import flwr
 import torch
-from torch import save
-from utils.CelebaTrain import valid as celebaValid
 from utils.FetsTrain import valid as fetsValid
 from utils.Cinic10Train import valid as cinicValid
 from utils.FEMNISTTrain import valid as FEMNISTValid
-from utils.ShakespeareTrain import valid as shakespeareValid
-from utils.OfficeTrain import valid as officeValid
 from torch import nn
 import pandas as pd
 import os
@@ -21,45 +17,48 @@ from pprint import pprint
 import copy
 from flwr.server.strategy.fedavg import aggregate
 import random
+def _model_to_ndarrays(net: nn.Module) -> List[np.ndarray]:
+    return [p.detach().cpu().numpy() for p in net.parameters()]
+
+
 class FedEve(flwr.server.strategy.FedAvg):
-    def __init__(self, net, lossf, validLoader, args, fraction_fit = 1, fraction_evaluate = 1, min_fit_clients = 2, min_evaluate_clients = 2, min_available_clients = 2, evaluate_fn = None, on_fit_config_fn = None, on_evaluate_config_fn = None, accept_failures = True, initial_parameters = None, fit_metrics_aggregation_fn = None, evaluate_metrics_aggregation_fn = None):
-        # 복사본 기반 연산을 안전하게 수행하기 위해 inplace=False 강제 설정
-        super().__init__(fraction_fit=fraction_fit, fraction_evaluate=fraction_evaluate, min_fit_clients=min_fit_clients, min_evaluate_clients=min_evaluate_clients, min_available_clients=min_available_clients, evaluate_fn=evaluate_fn, on_fit_config_fn=on_fit_config_fn, on_evaluate_config_fn=on_evaluate_config_fn, accept_failures=accept_failures, initial_parameters=initial_parameters, fit_metrics_aggregation_fn=fit_metrics_aggregation_fn, evaluate_metrics_aggregation_fn=evaluate_metrics_aggregation_fn, inplace=False)
+    def __init__(self, net, lossf, validLoader, args, initial_parameters=None, **kwargs):
+        super().__init__(initial_parameters=initial_parameters, inplace=False, **kwargs)
         self.net = net
         self.args = args
         self.lossf = lossf
         self.validLoader = validLoader
-        self.evaluate_fn = self.evaluate_fn
         self.local_random = random.Random(self.args.seed)
-        
-        # [FedEve] Period Drift와 Client Drift를 상쇄하기 위한 서버 제어 변수
-        self.v_server: Optional[List[np.ndarray]] = None  # 전역 모멘텀/예측 벡터 (Predict Vector)
-        self.prev_global_parameters: Optional[List[np.ndarray]] = None # 직전 라운드 모델
-        
-        # [FedEve 하이퍼파라미터] 논문 기준 기본 세팅 값
-        self.server_lr = getattr(args, 'server_lr', 1.0)  # 서버 스텝 사이즈 (η_s)
-        self.momentum_beta = getattr(args, 'momentum_beta', 0.9)  # 모멘텀 계수 (β)
-        self.DEVICE = torch.device("cuda" if torch.cuda.is_available() and args.gpu else "cpu")
+
+        self.v_server: Optional[List[np.ndarray]] = None
+        self.prev_global_parameters: Optional[List[np.ndarray]] = (
+            parameters_to_ndarrays(initial_parameters)
+            if initial_parameters is not None
+            else _model_to_ndarrays(net)
+        )
+
+        self.server_lr = getattr(args, "server_lr", 1.0)
+        self.momentum_beta = getattr(args, "momentum_beta", 0.9)
         self.rho_param = getattr(args, "rho_param", 0.9)
         self.mu_param = getattr(args, "mu_param", 0.01)
-        self.initial_global_model= copy.deepcopy(net)
+        self.DEVICE = torch.device("cuda" if torch.cuda.is_available() and args.gpu else "cpu")
+
     def warm_up(self, results):
-        """웜업 기간 또는 UDP 조건 미충족 시 수행되는 기본 FedAvg 구조"""
+        fallback = self.prev_global_parameters or _model_to_ndarrays(self.net)
         weights_results = [
-            (parameters_to_ndarrays(fit_res.parameters), fit_res.num_examples) if not self.local_random.random() < self.args.degrade else (self.get_parameters(self.initial_global_model), fit_res.num_examples)
-            for _, fit_res in results 
+            (
+                parameters_to_ndarrays(fit_res.parameters)
+                if self.local_random.random() >= self.args.degrade
+                else [w.copy() for w in fallback],
+                fit_res.num_examples,
+            )
+            for _, fit_res in results
         ]
-        aggregated_ndarrays = aggregate(weights_results)
-        return aggregated_ndarrays
-    def configure_fit(self, server_round: int, parameters: flwr.common.Parameters, client_manager: flwr.server.client_manager.ClientManager):
-        """클라이언트가 로컬 Primal-Dual 연산을 수행할 수 있도록 설정값(mu)을 전달합니다."""
-        config = {}
-        if self.on_fit_config_fn is not None:
-            config = self.on_fit_config_fn(server_round)
-            
-        config["mu"] = self.mu_param  # 클라이언트 손실함수에 mu 동적 주입
-        config["rho"] = self.mu_param
-        
+        return aggregate(weights_results)
+
+    def configure_fit(self, server_round, parameters, client_manager):
+        config = self.on_fit_config_fn(server_round) if self.on_fit_config_fn else {}
+        config = {**config, "mu": self.mu_param, "rho": self.rho_param}
         fit_ins = flwr.common.FitIns(parameters, config)
         sample_size, min_num_clients = self.num_fit_clients(client_manager.num_available())
         clients = client_manager.sample(num_clients=sample_size, min_num_clients=min_num_clients)
@@ -129,12 +128,6 @@ class FedEve(flwr.server.strategy.FedAvg):
                 validF = FEMNISTValid
             elif self.args.type == "cinic10":
                 validF = cinicValid
-            elif self.args.type == "shakespeare":
-                validF = shakespeareValid
-            elif self.args.type == "office":
-                validF = officeValid
-            elif self.args.type == "celeba":
-                validF = celebaValid
             
             self.set_parameters(self.net, ndarrays)
             history = validF(self.net, self.validLoader, 0, self.lossf.to(self.DEVICE), self.DEVICE, True)

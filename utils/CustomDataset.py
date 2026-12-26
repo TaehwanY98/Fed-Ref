@@ -14,33 +14,70 @@ class Fets2022(object):
         self.dir = data_dir
         self.patients = [patient for patient in os.listdir(data_dir) if os.path.isdir(os.path.join(data_dir, patient))]
         self.file_names = [[x for x in os.listdir(os.path.join(data_dir,patient)) if os.path.isfile(os.path.join(data_dir, patient, x))] for patient in self.patients]
-        self.width = 240
-        self.height = 240
-        self.depth = 155
+        self.width = 64
+        self.height = 64
+        self.depth = 64
         self.normalization = norm
         self.transform = udp
     def __getitem__(self, i):
         directory = self.dir
+        xpath = []
         patient = self.patients[i]
         files = self.file_names[i]
         for file in files:
-            if "flair" in file:
-                xpath = os.path.join(directory, patient, file)
-            if "seg" in file:
+            if "flair." in file:
+                xpath.append(os.path.join(directory, patient, file))
+            elif "seg." in file:
                 ypath = os.path.join(directory, patient, file)
-                
-        x = self.OpenFile(xpath, self.transform)        
-        y = self.OpenFile(ypath, self.transform)
+            elif "t1." in file:
+                xpath.append(os.path.join(directory, patient, file))
+            elif "t1ce." in file:
+                xpath.append(os.path.join(directory, patient, file))
+            elif "t2." in file:
+                xpath.append(os.path.join(directory, patient, file))
+
+        x = [self.OpenFile(xp, self.transform, (self.width, self.height, self.depth)) for xp in xpath]
+
+        x = torch.stack([item if isinstance(item, torch.Tensor) else torch.from_numpy(np.asarray(item)) for item in x])  
+        y = self.OpenFile(ypath, self.transform, (self.width, self.height, self.depth), is_label=True)
         
         ret={
-            "x" : torch.Tensor(x),
+            "x" : x,
             'y' : torch.Tensor(y)
         }
         return ret
     
-    def OpenFile(self, path, transform=0.0):
+    def OpenFile(self, path, transform=0.0, size=(128, 128, 128), is_label=False):
         img = sitk.ReadImage(path, sitk.sitkFloat32)
-        return sitk.GetArrayFromImage(img)
+
+        orig_size = img.GetSize()      # (W, H) 또는 (W, H, D)
+        orig_spacing = img.GetSpacing()
+
+        if len(orig_size) == 2:
+            target_size = (int(size[0]), int(size[1]))
+        elif len(orig_size) == 3:
+            # 128x128로 리사이징
+            target_size = (int(size[0]), int(size[1]), int(size[2]))
+        else:
+            raise ValueError(f"Unsupported image dimension: {len(orig_size)}")
+
+        new_spacing = [
+            orig_spacing[i] * (orig_size[i] / target_size[i])
+            for i in range(len(target_size))
+        ]
+
+        resampler = sitk.ResampleImageFilter()
+        resampler.SetSize(target_size)
+        resampler.SetOutputSpacing(new_spacing)
+        resampler.SetOutputOrigin(img.GetOrigin())
+        resampler.SetOutputDirection(img.GetDirection())
+        resampler.SetDefaultPixelValue(float(transform))
+        resampler.SetInterpolator(
+            sitk.sitkNearestNeighbor if is_label else sitk.sitkLinear
+        )
+
+        resized_img = resampler.Execute(img)
+        return sitk.GetArrayFromImage(resized_img)
             
     def __len__(self) :
         return len(self.patients)

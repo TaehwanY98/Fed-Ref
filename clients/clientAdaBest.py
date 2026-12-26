@@ -54,34 +54,39 @@ class CustomNumpyClient(flwr.client.NumPyClient):
         ]
 
         # 4. AdaBest 동적 손실 함수 (Adaptive Bias Correction Loss) 정의
+        # 1) adabest_lossf: 파라미터 수에 따른 스케일 폭발 방지 및 안정화 확인
         def adabest_lossf(outputs, targets):
             base_loss = self.lossf(outputs, targets)
-            
+
             proximal_term = 0.0
             linear_drift_term = 0.0
-            
+
             for local_p, global_p, h_p in zip(self.net.parameters(), global_params, self.h_local):
-                # 가중치 편차 계산 (W_local - W_global)
+                if not local_p.requires_grad:
+                    continue
                 param_diff = local_p - global_p
-                
-                # 정규화 항 및 바이어스 선형 보정 항 적산
-                proximal_term += torch.sum(param_diff ** 2)
-                linear_drift_term += torch.sum(param_diff * h_p)
-                
-            # AdaBest 논문 수식 반영: Base Loss + (alpha/2)*Proximal - Linear_Drift
-            return base_loss + (alpha / 2.0) * proximal_term - linear_drift_term
+                proximal_term = proximal_term + (param_diff ** 2).sum()
+                linear_drift_term = linear_drift_term + (param_diff * h_p.to(local_p.device)).sum()
+
+            # 필요 시 alpha를 파라미터 수/배치 스케일에 맞게 낮춰서 먼저 테스트 (예: 1e-4 ~ 1e-2)
+            return base_loss + 0.5 * alpha * proximal_term - linear_drift_term
 
         # 5. 주입된 로컬 학습 함수 구동 (adabest_lossf 전달)
         self.train(self.net, self.train_loader, None, self.epoch, adabest_lossf, self.optim, self.DEVICE, None)
         
         # 6. [AdaBest 핵심] 다음 라운드 영속성을 위해 전역 저장소의 h_local 변수 갱신
+        # 2) h_local 갱신: 폭주 방지용 norm/clip 또는 스케일 점검
         with torch.no_grad():
-            for h_p, local_p, global_p in zip(self.h_local, self.net.parameters(), global_params):
-                drift = local_p.data - global_p.data
-                # 기존 객체의 데이터를 인플레이스로 변경하여 주소 유지 및 데이터 갱신
-                h_p.copy_(h_p - beta * alpha * drift)
+            for i, (local_p, global_p) in enumerate(zip(self.net.parameters(), global_params)):
+                if not local_p.requires_grad:
+                    continue
+                drift = (local_p - global_p).detach()
+                h_p = self.h_local[i].to(drift.device)
+                h_new = h_p - beta * alpha * drift
+                # 디버깅 단계에서는 h_new의 norm과 base_loss/proximal 비율을 꼭 로깅하세요.
+                self.h_local[i] = h_new.detach()
         
         # 7. 갱신된 가중치 저장소 동기화 재확인 후 반환
-        GLOBAL_CLIENT_STATES[self.cid] = self.h_local
+            GLOBAL_CLIENT_STATES[self.cid] = self.h_local
         
         return self.get_parameters(config={}), self.length, {}

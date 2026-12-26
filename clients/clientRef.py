@@ -23,80 +23,87 @@ import clientFedEve as eve
 import clientAdaBest as adabest
 
 # 각 클라이언트 고유 히스토리 영속성을 위한 글로벌 딕셔너리
-GLOBAL_CLIENT_HISTORIES = {}
+from typing import Dict, List, Optional, Tuple
+import flwr
+import numpy as np
+import torch
+
 
 class CustomNumpyClient(flwr.client.NumPyClient):
-    def __init__(self, cid, net, train_loader, length, epoch, lossf, optimizer, DEVICE, args, trainF=lambda x: x, validF=lambda x: x):
+    """FedRef 클라이언트: 로컬 학습 및 경량 메트릭 보고만 수행 (클라이언트 측 캘리브레이션 오버헤드 0)."""
+
+    def __init__(
+        self,
+        cid,
+        net,
+        train_loader,
+        length,
+        epoch,
+        lossf,
+        optimizer,
+        DEVICE,
+        args,
+        trainF=lambda *args, **kwargs: None,
+        validF=lambda *args, **kwargs: None,
+    ):
         super().__init__()
-        
-        # 공통 기본 속성 정의
-        self.cid = str(cid)  # 클라이언트 고유 ID (주입 필수)
+        self.cid = str(cid)
         self.net = net
         self.train_loader = train_loader
+        self.length = length
         self.epoch = epoch
         self.lossf = lossf
         self.optim = optimizer
         self.DEVICE = DEVICE
         self.args = args
-        self.length = length
         self.train = trainF
         self.valid = validF
 
-        # 글로벌 상태 저장소에 현재 클라이언트의 고유 공간이 없으면 초기화
-        if self.cid not in GLOBAL_CLIENT_HISTORIES:
-            GLOBAL_CLIENT_HISTORIES[self.cid] = {}
+    def set_parameters(self, parameters: List[np.ndarray]) -> None:
+        with torch.no_grad():
+            for old, new in zip(self.net.parameters(), parameters):
+                old.copy_(torch.as_tensor(new, dtype=old.dtype, device=self.DEVICE))
 
-        # 1. args.clientMode 조건에 따라 소스 클래스 결정
-        target_class = None
-        
-        if args.clientMode == "fedavg":
-            target_class = avg.CustomNumpyClient
-        elif args.clientMode == "fedprox":
-            target_class = prox.CustomNumpyClient
-        elif args.clientMode == "fedopt":
-            target_class = opt.CustomNumpyClient
-        elif args.clientMode == "fedeve":
-            target_class = eve.CustomNumpyClient
-            # 영속성 모멘텀 변수 매핑 및 복원
-            if "v_local" not in GLOBAL_CLIENT_HISTORIES[self.cid]:
-                GLOBAL_CLIENT_HISTORIES[self.cid]["v_local"] = [
-                    torch.zeros_like(p, device=self.DEVICE, requires_grad=False) for p in self.net.parameters()
-                ]
-            self.v_local = GLOBAL_CLIENT_HISTORIES[self.cid]["v_local"]
-            
-        elif args.clientMode == "adabest":
-            target_class = adabest.CustomNumpyClient
-            # 영속성 바이어스 변수 매핑 및 복원
-            if "h_local" not in GLOBAL_CLIENT_HISTORIES[self.cid]:
-                GLOBAL_CLIENT_HISTORIES[self.cid]["h_local"] = [
-                    torch.zeros_like(p, device=self.DEVICE, requires_grad=False) for p in self.net.parameters()
-                ]
-            self.h_local = GLOBAL_CLIENT_HISTORIES[self.cid]["h_local"]
-        elif args.clientMode == "afedpd":
-            target_class = afedpd.CustomNumpyClient
-            # 글로벌 저장소 공간 확보
-            if self.cid not in GLOBAL_CLIENT_HISTORIES:
-                GLOBAL_CLIENT_HISTORIES[self.cid] = {}
-            # 1. args.clientMode 조건 분기
-            # A-FedPD 듀얼 변수(λ) 복원 또는 최초 영행렬 초기화
-            if "lambda_local" not in GLOBAL_CLIENT_HISTORIES[self.cid]:
-                GLOBAL_CLIENT_HISTORIES[self.cid]["lambda_local"] = [
-                    torch.zeros_like(p, device=self.DEVICE, requires_grad=False) for p in self.net.parameters()
-                ]
-            self.lambda_local = GLOBAL_CLIENT_HISTORIES[self.cid]["lambda_local"]
-        else:
-            raise ValueError(f"지원하지 않는 clientMode입니다: {args.clientMode}")
+    def get_parameters(self, config: Dict = {}) -> List[np.ndarray]:
+        return [val.detach().cpu().numpy() for val in self.net.parameters()]
 
-        # 2. [핵심] 런타임 인스턴스 중복 생성을 막고, 해당 클래스의 함수 본체를 
-        # '현재 인스턴스(self)'에 완벽하게 바인딩 (types.MethodType 활용)
-        self.fit = types.MethodType(target_class.fit, self)
-        self.set_parameters = types.MethodType(target_class.set_parameters, self)
-        self.get_parameters = types.MethodType(target_class.get_parameters, self)
-        
-        # 만약 evaluate가 타깃 클래스에 정의되어 있다면 바인딩, 없으면 기본값 유지
-        if hasattr(target_class, "evaluate"):
-            self.evaluate = types.MethodType(target_class.evaluate, self)
+    def _extract_metrics(self, history) -> Dict[str, float]:
+        metrics: Dict[str, float] = {}
+        if isinstance(history, dict):
+            losses = history.get("loss")
+            if isinstance(losses, (list, tuple)) and len(losses) > 0:
+                last_loss = losses[-1]
+                if isinstance(last_loss, torch.Tensor):
+                    last_loss = last_loss.detach().item()
+                metrics["train_loss"] = float(last_loss)
 
-    def fit(self, parameters, config={}):
-        # 이 메소드는 __init__ 단계에서 타깃 알고리즘의 fit으로 대체(오버라이딩)됩니다.
-        pass
+            att = history.get("attention")
+            if isinstance(att, torch.Tensor) and att.numel() > 0:
+                metrics["attn_mean"] = float(att.detach().float().mean().item())
+        return metrics
+
+    def fit(self, parameters: List[np.ndarray], config: Dict = {}):
+        # 1. 서버(temporal anchor Bayesian fine-tuning 이후) 글로벌 파라미터 반영
+        self.set_parameters(parameters)
+
+        # 2. 선택적 라운드별 학습률/에폭 오버라이드 (없으면 기존 설정 유지)
+        epochs = int(config.get("local_epochs", self.epoch))
+        if "lr" in config:
+            lr = float(config["lr"])
+            for group in self.optim.param_groups:
+                group["lr"] = lr
+
+        # 3. 클라이언트 측 추가 정규화/보정 항 없이 순수 로컬 학습 수행
+        history = self.train(
+            self.net,
+            self.train_loader,
+            None,
+            epochs,
+            self.lossf,
+            self.optim,
+            self.DEVICE,
+            None,
+        )
+
+        metrics = self._extract_metrics(history)
+        return self.get_parameters(config), self.length, metrics

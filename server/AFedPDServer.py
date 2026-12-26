@@ -8,12 +8,9 @@ import numpy as np
 import copy
 from flwr.common import parameters_to_ndarrays, ndarrays_to_parameters
 from pprint import pprint
-from utils.CelebaTrain import valid as celebaValid
 from utils.FetsTrain import valid as fetsValid
 from utils.Cinic10Train import valid as cinicValid
 from utils.FEMNISTTrain import valid as FEMNISTValid
-from utils.ShakespeareTrain import valid as shakespeareValid
-from utils.OfficeTrain import valid as officeValid
 import copy
 from flwr.server.strategy.fedavg import aggregate
 import random
@@ -82,12 +79,7 @@ class A_FedPD(flwr.server.strategy.FedAvg):
                 validF = FEMNISTValid
             elif self.args.type == "cinic10":
                 validF = cinicValid
-            elif self.args.type == "shakespeare":
-                validF = shakespeareValid
-            elif self.args.type == "office":
-                validF = officeValid
-            elif self.args.type == "celeba":
-                validF = celebaValid
+    
             
             self.set_parameters(self.net, ndarrays)
             history = validF(self.net, self.validLoader, 0, self.lossf.to(self.DEVICE), self.DEVICE, True)

@@ -2,12 +2,9 @@ from typing import Dict, List, Optional, Tuple
 import flwr
 import torch
 from torch import save
-from utils.CelebaTrain import valid as celebaValid
 from utils.FetsTrain import valid as fetsValid
 from utils.Cinic10Train import valid as cinicValid
 from utils.FEMNISTTrain import valid as FEMNISTValid
-from utils.ShakespeareTrain import valid as shakespeareValid
-from utils.OfficeTrain import valid as officeValid
 from torch import nn
 import pandas as pd
 import os
@@ -25,83 +22,71 @@ import copy
 from typing import Callable, Optional
 from flwr.server.strategy.fedavg import aggregate
 import random
+import numpy as np
 class FedOpt(flwr.server.strategy.FedOpt):
-    def __init__(self, net, lossf, validLoader, args, fraction_fit: float = 1.0,
-        fraction_evaluate: float = 1.0,
-        min_fit_clients: int = 2,
-        min_evaluate_clients: int = 2,
-        min_available_clients: int = 2,
-        evaluate_fn: Optional[
-            Callable[
-                [int, NDArrays, dict[str, Scalar]],
-                Optional[tuple[float, dict[str, Scalar]]],
-            ]
-        ] = None,
-        on_fit_config_fn: Optional[Callable[[int], dict[str, Scalar]]] = None,
-        on_evaluate_config_fn: Optional[Callable[[int], dict[str, Scalar]]] = None,
-        accept_failures: bool = True,
-        initial_parameters: Parameters = None,
-        fit_metrics_aggregation_fn: Optional[MetricsAggregationFn] = None,
-        evaluate_metrics_aggregation_fn: Optional[MetricsAggregationFn] = None,
-        eta: float = 1e-1,
-        eta_l: float = 1e-1,
-        beta_1: float = 0.0,
-        beta_2: float = 0.0,
-        tau: float = 1e-9,
-    ) -> None:
-        super().__init__(
-            fraction_fit=fraction_fit,
-            fraction_evaluate=fraction_evaluate,
-            min_fit_clients=min_fit_clients,
-            min_evaluate_clients=min_evaluate_clients,
-            min_available_clients=min_available_clients,
-            evaluate_fn=evaluate_fn,
-            on_fit_config_fn=on_fit_config_fn,
-            on_evaluate_config_fn=on_evaluate_config_fn,
-            accept_failures=accept_failures,
-            initial_parameters=ndarrays_to_parameters(initial_parameters),
-            fit_metrics_aggregation_fn=fit_metrics_aggregation_fn,
-            evaluate_metrics_aggregation_fn=evaluate_metrics_aggregation_fn,
+    def __init__(self, net, lossf, valid_loader, args, initial_parameters=None, **kwargs):
+        init_params = (
+            initial_parameters
+            if isinstance(initial_parameters, Parameters)
+            else ndarrays_to_parameters(initial_parameters)
+            if initial_parameters is not None
+            else None
         )
-        self.eta = eta
-        self.eta_l = eta_l
-        self.tau = tau
-        self.beta_1 = beta_1
-        self.beta_2 = beta_2
-        self.m_t: Optional[NDArrays] = None
-        self.v_t: Optional[NDArrays] = None
+        super().__init__(initial_parameters=init_params, **kwargs)
         self.net = net
         self.lossf = lossf
+        self.valid_loader = valid_loader
         self.args = args
-        self.validLoader = validLoader
-        self.evaluate_fn = self.evaluate_fn
-        self.DEVICE = torch.device("cuda" if torch.cuda.is_available() and args.gpu else "cpu")
-        self.initial_global_model= copy.deepcopy(net)
-        self.local_random = random.Random(self.args.seed)
-        
-    def warm_up(self, results):
-        """웜업 기간 또는 UDP 조건 미충족 시 수행되는 기본 FedAvg 구조"""
-        weights_results = [
-            (parameters_to_ndarrays(fit_res.parameters), fit_res.num_examples) if not self.local_random.random() < self.args.degrade else (self.get_parameters(self.initial_global_model), fit_res.num_examples)
-            for _, fit_res in results 
-        ]
-        aggregated_ndarrays = aggregate(weights_results)
-        return aggregated_ndarrays
+        self.device = torch.device("cuda" if torch.cuda.is_available() and getattr(args, "gpu", False) else "cpu")
+        self.current_weights: Optional[NDArrays] = (
+            parameters_to_ndarrays(init_params) if init_params is not None else None
+        )
+        self.m_t: Optional[NDArrays] = None
+        self.v_t: Optional[NDArrays] = None
+        self.rng = random.Random(getattr(args, "seed", 42))
+
+    def _fedopt_step(self, weights: NDArrays) -> NDArrays:
+        if self.current_weights is None:
+            self.current_weights = [w.copy() for w in weights]
+            return weights
+        if self.m_t is None:
+            self.m_t = [np.zeros_like(w, dtype=np.float32) for w in weights]
+            self.v_t = [np.zeros_like(w, dtype=np.float32) for w in weights]
+
+        updated = []
+        for prev, new, m, v in zip(self.current_weights, weights, self.m_t, self.v_t):
+            delta = prev.astype(np.float32) - new.astype(np.float32)
+            m[:] = self.beta_1 * m + (1.0 - self.beta_1) * delta
+            v[:] = self.beta_2 * v + (1.0 - self.beta_2) * (delta ** 2)
+            step = self.eta * m / (np.sqrt(v) + self.tau)
+            updated.append((prev.astype(np.float32) - step).astype(prev.dtype))
+
+        self.current_weights = [u.copy() for u in updated]
+        return updated
+
     def aggregate_fit(self, server_round, results, failures):
         if not results or (not self.accept_failures and failures):
             return None, {}
-        
         pprint(vars(self.args))
 
-        aggregated_parameters = self.warm_up(results=results)
+        fallback = self.current_weights or [p.detach().cpu().numpy() for p in self.net.parameters()]
+        weighted = [
+            (
+                parameters_to_ndarrays(res.parameters)
+                if self.rng.random() >= getattr(self.args, "degrade", 0.0)
+                else fallback,
+                res.num_examples,
+            )
+            for _, res in results
+        ]
+        agg = aggregate(weighted)
+        opt_weights = self._fedopt_step(agg)
 
-        self.initial_global_update()
-
-        metrics_aggregated = {}
+        metrics = {}
         if self.fit_metrics_aggregation_fn:
-            fit_metrics = [(res.num_examples, res.metrics) for _, res in results]
-            metrics_aggregated = self.fit_metrics_aggregation_fn(fit_metrics)
-        return ndarrays_to_parameters(aggregated_parameters), metrics_aggregated
+            metrics = self.fit_metrics_aggregation_fn([(r.num_examples, r.metrics) for _, r in results])
+        return ndarrays_to_parameters(opt_weights), metrics
+    
     def evaluate(self, server_round: int, parameters) -> Optional[Tuple[float, Dict[str, flwr.common.Scalar]]]:
             # 기존 evaluate 로직 유지 (타입별 밸리데이션 및 csv 저장)
             ndarrays = parameters_to_ndarrays(parameters)
@@ -113,12 +98,7 @@ class FedOpt(flwr.server.strategy.FedOpt):
                 validF = FEMNISTValid
             elif self.args.type == "cinic10":
                 validF = cinicValid
-            elif self.args.type == "shakespeare":
-                validF = shakespeareValid
-            elif self.args.type == "office":
-                validF = officeValid
-            elif self.args.type == "celeba":
-                validF = celebaValid
+            
             
             self.set_parameters(self.net, ndarrays)
             history = validF(self.net, self.validLoader, 0, self.lossf.to(self.DEVICE), self.DEVICE, True)

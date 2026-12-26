@@ -1,13 +1,9 @@
 from typing import Dict, List, Optional, Tuple
 import flwr
 import torch
-from torch import save
-from utils.CelebaTrain import valid as celebaValid
 from utils.FetsTrain import valid as fetsValid
 from utils.Cinic10Train import valid as cinicValid
 from utils.FEMNISTTrain import valid as FEMNISTValid
-from utils.ShakespeareTrain import valid as shakespeareValid
-from utils.OfficeTrain import valid as officeValid
 from torch import nn
 import pandas as pd
 import os
@@ -69,12 +65,6 @@ class FedProx(flwr.server.strategy.FedProx):
                 validF = FEMNISTValid
             elif self.args.type == "cinic10":
                 validF = cinicValid
-            elif self.args.type == "shakespeare":
-                validF = shakespeareValid
-            elif self.args.type == "office":
-                validF = officeValid
-            elif self.args.type == "celeba":
-                validF = celebaValid
             
             self.set_parameters(self.net, ndarrays)
             history = validF(self.net, self.validLoader, 0, self.lossf.to(self.DEVICE), self.DEVICE, True)

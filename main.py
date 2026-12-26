@@ -19,15 +19,13 @@ from utils import parser
 import utils.FetsTrain as fets
 import utils.Cinic10Train as cinic
 import utils.FEMNISTTrain as femnist
-import utils.ShakespeareTrain as shakespeare
-import utils.CelebaTrain as celeba
-import utils.OfficeTrain as office
 from utils.CustomDataset import *
 from Network.CNN import *
 from Network.Resnet import *
 from Network.Unet import *
 from Network.Loss import *
 from Network.Mobilenet import *
+from Network.Transformer import *
 from clients import client, clientProxy, clientOpt, clientRef, clientAdaBest, clientFedEve, clientAFedPD
 import os
 from torch.optim import SGD
@@ -70,63 +68,38 @@ class CustomFocalDiceLoss(nn.Module):
     
 if args.mode !="fedref":
     if args.type == "fets":
-        net = Custom3DUnet(1, 5, False, f_maps=4, layer_order="gcr", num_groups=4)
-    if args.type == "shakespeare":
-        net = ResNet(outdim=10)
-    if args.type == "office":
-        net = ResNet(outdim=100)
+        net = FedRefSwinUNETR(4, 5, img_size=(64,64,64))
     if args.type == "femnist":
-        net = FEMNIST_CNN(num_classes=62)
+        net = FedRefSwinClassifier(outdim=62)
     if args.type == "cinic10":
-        net = CINIC10_LightCNN(num_classes=10)
-    if args.type == "celeba":
-        net = ResNet(outdim=2)
+        net = FedRefSwinClassifier(outdim=10)
     net.to(DEVICE)
     
 elif args.mode =="fedref":
     if args.type == "fets":
-        aggregated_net = Custom3DUnet(1, 5, False, f_maps=4, layer_order="gcr", num_groups=4)
+        aggregated_net = FedRefSwinUNETR(4, 5, img_size=(64,64,64))
         aggregated_net.to(DEVICE)
-        ref_net = Custom3DUnet(1, 5, False, f_maps=4, layer_order="gcr", num_groups=4)
-        ref_net.to(DEVICE)
-    elif args.type == "shakespeare":
-        aggregated_net = ResNet(outdim=7)
-        aggregated_net.to(DEVICE)
-        ref_net = ResNet(outdim=7)
-        ref_net.to(DEVICE)
-    elif args.type == "office":
-        aggregated_net = ResNet(outdim=10)
-        aggregated_net.to(DEVICE)
-        ref_net = ResNet(outdim=10)
+        ref_net = FedRefSwinUNETR(4, 5, img_size=(64,64,64))
         ref_net.to(DEVICE)
     elif args.type == "cinic10":
-        aggregated_net = CINIC10_LightCNN(num_classes=10)
+        aggregated_net = FedRefSwinClassifier(outdim=10)
         aggregated_net.to(DEVICE)
-        ref_net = CINIC10_LightCNN(num_classes=10)
+        ref_net = FedRefSwinClassifier(outdim=10)
         ref_net.to(DEVICE)
     elif args.type == "femnist":
-        aggregated_net = FEMNIST_CNN(num_classes=62)
+        aggregated_net = FedRefSwinClassifier(outdim=62)
         aggregated_net.to(DEVICE)
-        ref_net = FEMNIST_CNN(num_classes=62)
+        ref_net = FedRefSwinClassifier(outdim=62)
         ref_net.to(DEVICE)
-    elif args.type == "celeba":
-        aggregated_net = ResNet(outdim=2)
-        aggregated_net.to(DEVICE)
-        ref_net = ResNet(outdim=2)
-        ref_net.to(DEVICE)
+ 
 
 if args.type == "fets":
     lossf = CustomFocalDiceLoss().to(DEVICE)
-elif args.type == "office":
-    lossf = nn.CrossEntropyLoss().to(DEVICE)
 elif args.type == "femnist":
     lossf = AsymmetricLoss().to(DEVICE)
 elif args.type == "cinic10":
     lossf = AsymmetricLoss().to(DEVICE)
-elif args.type == "celeba":
-    lossf = AsymmetricLoss().to(DEVICE)
-elif args.type == "shakespeare":
-    lossf = nn.CrossEntropyLoss().to(DEVICE)
+
 
 if args.type == "fets":
     if args.data_dir is None:
@@ -136,54 +109,14 @@ if args.type == "fets":
         validLoader = DataLoader(valid_set, args.batch_size, shuffle=False, collate_fn = lambda x: x)
 
 elif args.type == "femnist":
-    def FlippingAttack(example):
-        for i, e in enumerate(example["image"]):
-            example['character'][i] = torch.randint(low=0, high=61, size=(1,)).cpu().item()
-        return example
-    
-    def CustomTransform(example, rank):
-        if len(example) <= 1:
-            out=ToTensor()(example["image"])
-            out=RandomApply([GaussianBlur(kernel_size=(3, 3), sigma=(0.1, 2.0)), GaussianNoise()], p=args.degrade)(out)
-            out = ToPILImage()(out.cpu().detach())
-            example["image"] = out
-        else:
-            for i, e in enumerate(example["image"]):
-                out=ToTensor()(e)
-                out=RandomApply([GaussianBlur(kernel_size=(3, 3), sigma=(0.1, 2.0)), GaussianNoise()], p=args.degrade)(out)
-                out = ToPILImage()(out.cpu().detach())
-                example["image"][i] = out
-        return RandomApply([FlippingAttack], p=args.degrade)(example)
-        
     Femnist = datasets.load_dataset("flwrlabs/femnist")
     data_set = Femnist["train"]
     data_set = data_set.train_test_split(test_size=0.1, seed=args.seed)
     validLoader = data_set["test"].shuffle(args.seed).to_iterable_dataset().batch(args.batch_size)
-    # data_set = data_set["train"].map(CustomTransform, batched=True, batch_size=args.batch_size, num_proc=1, with_rank=True)
     data_set = data_set["train"]
     info = {"num_samples": data_set.to_pandas()["hsf_id"].value_counts().sort_index()}
 
 elif args.type == "cinic10":
-    
-    def FlippingAttack(example):
-        for i, e in enumerate(example["image"]):
-            example['label'][i] = torch.randint(low=0, high=9, size=(1,)).cpu().item()
-        return example
-    
-    def CustomTransform(example, rank):
-        if len(example) <= 1:
-            out=ToTensor()(example["image"])
-            out=RandomApply([GaussianBlur(kernel_size=(3, 3), sigma=(0.1, 2.0)), GaussianNoise()], p=args.degrade)(out)
-            out = ToPILImage()(out.cpu().detach())
-            example["image"] = out
-        else:
-            for i, e in enumerate(example["image"]):
-                out=ToTensor()(e)
-                out=RandomApply([GaussianBlur(kernel_size=(3, 3), sigma=(0.1, 2.0)), GaussianNoise()], p=args.degrade)(out)
-                out = ToPILImage()(out.cpu().detach())
-                example["image"][i] = out
-        return RandomApply([FlippingAttack], p=args.degrade)(example)
-    
     CINIC10 = datasets.load_dataset("flwrlabs/cinic10")
     # data_set = CINIC10["train"].map(CustomTransform, batched=True, batch_size=args.batch_size, num_proc=1, with_rank=True)
     data_set = CINIC10["train"]
@@ -193,10 +126,6 @@ elif args.type == "cinic10":
 
 if args.type == "fets":
     client_dirs = [os.path.join(args.client_dir, f"client{num}") for num in range(1, 17)]
-elif args.type == "shakespeare":
-    pass
-elif args.type == "celeba":
-    dataset_partions = [data_set.to_iterable_dataset().filter(lambda x:x["celeb_id"]%16==id) for id in range(0, 16)]
 elif args.type == "femnist":
     dataset_partions = [data_set.skip(sum(info["num_samples"].values[:idx])).take(id).to_iterable_dataset() if idx!=0 else data_set.take(id).to_iterable_dataset() for idx, id in enumerate(info["num_samples"].values)]
 elif args.type == "cinic10":
@@ -206,8 +135,8 @@ global_random = random.Random(args.seed)
 
 def client_fn(cid: str):
     if global_random.random() < args.degrade:
-        learning_rates = [1e-2, 1e-3, 1e-4, 9e-6, 4e-6, 1e-6]
-        args.lr = learning_rates[global_random.randint(0, 5)]
+        learning_rates = [1e-4, 4e-4, 1e-3, 1e-2]
+        args.lr = learning_rates[global_random.randint(0, 3)]
     if args.type == "fets":
         id = int(cid) % 15
         trainset = Fets2022(client_dirs[id])
@@ -215,15 +144,6 @@ def client_fn(cid: str):
         length = len(train_loader)
         trainF = fets.train
         validF = fets.valid
-    elif args.type == "shakespeare":
-        trainF = shakespeare.train
-        validF = shakespeare.valid
-    elif args.type == "celeba":
-        id = int(cid) % 16
-        length = int(info["custom_part"][id] // args.batch_size)
-        train_loader = dataset_partions[id].shuffle(buffer_size=1000, seed=args.seed).batch(args.batch_size)
-        trainF = celeba.train
-        validF = celeba.valid
     elif args.type == "femnist":
         id = int(cid) % 7
         length = int(info["num_samples"].iloc[id] // args.batch_size)
@@ -236,9 +156,6 @@ def client_fn(cid: str):
         train_loader = dataset_partions[id].shuffle(buffer_size=1000).batch(args.batch_size)
         trainF = cinic.train
         validF = cinic.valid
-    elif args.type == "office":
-        trainF = office.train
-        validF = office.valid
     if args.mode == "fedref":
         net_instance = copy.deepcopy(aggregated_net)
         return clientRef.CustomNumpyClient(cid, net_instance, train_loader, length, args.epoch, lossf, SGD(net_instance.parameters(), args.lr), DEVICE, args, trainF, validF).to_client()
@@ -267,9 +184,12 @@ def client_fn(cid: str):
 if __name__ =="__main__":
     warnings.filterwarnings("ignore")
     fets.make_model_folder(f"./Models/{args.version}")
-
-    server_eval_loss = KLDLoss()
-    
+    if args.type == "fets":
+        server_eval_loss = KLDLoss(num_classes=5)
+    elif args.type == "cinic10":
+        server_eval_loss = KLDLoss(num_classes=10)
+    elif args.type == "femnist":
+        server_eval_loss = KLDLoss(num_classes=62)
     if args.mode =="fedavg":
         strategy = avg.FedAvg(net, server_eval_loss, validLoader, args, inplace=True, evaluate_fn=lambda p, c: c,  min_fit_clients=args.numberOfNodes, min_available_clients=args.numberOfNodes, min_evaluate_clients=args.numberOfNodes)
     elif args.mode =="fedref":
