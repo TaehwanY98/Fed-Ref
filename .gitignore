@@ -11,3 +11,4 @@ token.txt
 run.py
 *.sh
 outlog.log
+*.pid

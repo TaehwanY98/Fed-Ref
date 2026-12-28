@@ -47,9 +47,7 @@ class FedEve(flwr.server.strategy.FedAvg):
         fallback = self.prev_global_parameters or _model_to_ndarrays(self.net)
         weights_results = [
             (
-                parameters_to_ndarrays(fit_res.parameters)
-                if self.local_random.random() >= self.args.degrade
-                else [w.copy() for w in fallback],
+                parameters_to_ndarrays(fit_res.parameters),
                 fit_res.num_examples,
             )
             for _, fit_res in results

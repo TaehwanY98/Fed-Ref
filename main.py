@@ -72,9 +72,9 @@ if args.mode !="fedref":
     if args.type == "fets":
         net = FedRefSwinUNETR(4, 5, img_size=(64,64,64))
     if args.type == "femnist":
-        net = FedRefSwinClassifier(outdim=62)
+        net = FedRefSwinClassifier(outdim=62, pretrained=False)
     if args.type == "cinic10":
-        net = FedRefSwinClassifier(outdim=10)
+        net = FedRefSwinClassifier(outdim=10, pretrained=False)
     net.to(DEVICE)
     
 elif args.mode =="fedref":
@@ -137,8 +137,8 @@ global_random = random.Random(args.seed)
 
 def client_fn(cid: str):
     if global_random.random() < args.degrade:
-        learning_rates = [1e-4, 4e-4, 1e-3, 1e-2]
-        args.lr = learning_rates[global_random.randint(0, 3)]
+        learning_rates = [1e-4, 4e-4, 1e-3]
+        args.lr = learning_rates[global_random.randint(0, 2)]
     if args.type == "fets":
         id = int(cid) % 15
         trainset = Fets2022(client_dirs[id])

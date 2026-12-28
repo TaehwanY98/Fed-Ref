@@ -66,26 +66,46 @@ class FocalLoss(nn.Module):
 #         loss = loss.sum(dim=1).mean()
 #         return loss
     
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+
 class AsymmetricLoss(nn.Module):
-    def __init__(self, gamma_pos=0, gamma_neg=4, one_hot= False,eps=1e-6):
+    def __init__(self, gamma_pos=0, gamma_neg=4, one_hot=True, eps=1e-6):
         super().__init__()
         self.gamma_pos = gamma_pos
         self.gamma_neg = gamma_neg
         self.eps = eps
         self.one_hot = one_hot
+
     def forward(self, logits, target):
         """
         logits: (batch_size, num_classes)
-        target: (batch_size,) with class indices in [0, num_classes-1]
+        target: (batch_size,) class indices if one_hot=True,
+                or (batch_size, num_classes) soft/one-hot targets if one_hot=False
         """
+        num_classes = logits.size(1)
+
         if self.one_hot:
-            target = F.one_hot(target.type(int64), num_classes=logits.size(1)).float()
+            target = F.one_hot(target.long(), num_classes=num_classes).to(
+                device=logits.device, dtype=logits.dtype
+            )
+        else:
+            if target.ndim == 1 and num_classes == 1:
+                target = target.unsqueeze(1)
+            target = target.to(device=logits.device, dtype=logits.dtype)
+
+        if target.shape != logits.shape:
+            raise ValueError(
+                f"target shape {tuple(target.shape)} does not match logits shape {tuple(logits.shape)}. "
+                "Set one_hot=True if passing 1D class indices."
+            )
+
         probs = F.softmax(logits, dim=1).clamp(min=self.eps, max=1 - self.eps)
 
-        # positive and negative focusing
         pos_loss = torch.pow(1 - probs, self.gamma_pos) * torch.log(probs)
         neg_loss = torch.pow(probs, self.gamma_neg) * torch.log(1 - probs)
 
         loss = -target * pos_loss - (1 - target) * neg_loss
-        loss = loss.sum(dim=1).mean()
-        return loss
+        return loss.sum(dim=1).mean()
