@@ -223,7 +223,7 @@ class FedRef(flwr.server.strategy.FedAvg):
             else 0.0
         )
         if delta_F <= self.args.delta:
-            self.global_history.pop(0)
+            self.global_history.popleft()
             self.global_history.append(copy.deepcopy(aggregated_ndarrays))
             self.prev_global_loss = current_global_loss
             self.theta0_agg = copy.deepcopy(aggregated_ndarrays)
