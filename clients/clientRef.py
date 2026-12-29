@@ -88,10 +88,6 @@ class CustomNumpyClient(flwr.client.NumPyClient):
 
         # 2. 선택적 라운드별 학습률/에폭 오버라이드 (없으면 기존 설정 유지)
         epochs = int(config.get("local_epochs", self.epoch))
-        if "lr" in config:
-            lr = float(config["lr"])
-            for group in self.optim.param_groups:
-                group["lr"] = lr
 
         # 3. 클라이언트 측 추가 정규화/보정 항 없이 순수 로컬 학습 수행
         history = self.train(

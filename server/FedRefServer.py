@@ -262,7 +262,7 @@ class FedRef(flwr.server.strategy.FedAvg):
             corrected_ndarrays.append(corrected_layer)
 
         # 7. 차기 라운드 상태 갱신
-        self.global_history.pop(0)
+        self.global_history.popleft()
         self.global_history.append(copy.deepcopy(corrected_ndarrays))
         self.prev_global_loss = current_global_loss
         self.theta0_agg = copy.deepcopy(corrected_ndarrays)

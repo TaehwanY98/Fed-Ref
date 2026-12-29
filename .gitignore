@@ -12,3 +12,4 @@ run.py
 *.sh
 outlog.log
 *.pid
+*.log
