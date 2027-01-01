@@ -84,14 +84,14 @@ elif args.mode =="fedref":
         ref_net = FedRefSwinUNETR(4, 5, img_size=(64,64,64))
         ref_net.to(DEVICE)
     elif args.type == "cinic10":
-        aggregated_net = FedRefSwinClassifier(outdim=10)
+        aggregated_net = FedRefSwinClassifier(outdim=10, pretrained=False)
         aggregated_net.to(DEVICE)
-        ref_net = FedRefSwinClassifier(outdim=10)
+        ref_net = FedRefSwinClassifier(outdim=10, pretrained=False)
         ref_net.to(DEVICE)
     elif args.type == "femnist":
-        aggregated_net = FedRefSwinClassifier(outdim=62)
+        aggregated_net = FedRefSwinClassifier(outdim=62, pretrained=False)
         aggregated_net.to(DEVICE)
-        ref_net = FedRefSwinClassifier(outdim=62)
+        ref_net = FedRefSwinClassifier(outdim=62, pretrained=False)
         ref_net.to(DEVICE)
  
 
@@ -155,7 +155,7 @@ def client_fn(cid: str):
     elif args.type == "cinic10":
         id = int(cid) % 10
         length = int(info["num_samples"][id] // args.batch_size)
-        train_loader = dataset_partions[id].shuffle(buffer_size=1000).batch(args.batch_size)
+        train_loader = dataset_partions[id].shuffle(seed=args.seed, buffer_size=1000).batch(args.batch_size)
         trainF = cinic.train
         validF = cinic.valid
     if args.mode == "fedref":

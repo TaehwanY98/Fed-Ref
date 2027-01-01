@@ -2,7 +2,7 @@ import flwr
 import torch
 import numpy as np
 import random
-
+from typing import Dict, List, Optional, Tuple
 # from Network.pytorch3dunet.unet3d.losses import BCEDiceLoss
 from flwr.common import (
     Code,
@@ -33,12 +33,10 @@ class CustomNumpyClient(flwr.client.NumPyClient):
         self.valid = validF
         self.args = args
         self.length = length
-    def set_parameters(self, parameters):
-        """서버로부터 받은 가중치를 클라이언트 모델에 안전하게 적용합니다."""
-        for old, new in zip(self.net.parameters(), parameters):
-            # 1. torch.Tensor(new) 대신 소문자 torch.tensor(new) 사용 (타입 추론 및 안전성)
-            # 2. old.data = ... 방식은 참조를 깨뜨리므로 .copy_()를 사용하여 인플레이스(In-place) 덮어쓰기 수행
-            old.data.copy_(torch.tensor(new, dtype=old.dtype).to(self.DEVICE))
+    def set_parameters(self, parameters: List[np.ndarray]) -> None:
+        with torch.no_grad():
+            for old, new in zip(self.net.parameters(), parameters):
+                old.copy_(torch.as_tensor(new, dtype=old.dtype, device=self.DEVICE))
 
     def get_parameters(self, config={}):
         """현재 클라이언트 모델의 가중치를 NumPy 배열 리스트로 변환하여 반환합니다."""

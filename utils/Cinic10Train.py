@@ -72,7 +72,7 @@ def train(net, train_loader, valid_loader, epoch, lossf, optimizer, DEVICE, save
 
 def valid(net, valid_loader, e, lossf, DEVICE, Central=False):
     net.eval()
-    Dicenary = {'accuracy':0, 'f1score':0}
+    Dicenary = {'accuracy':0, 'f1score':0, 'precision':0}
     length = 0
     losses = 0
     
@@ -89,6 +89,7 @@ def valid(net, valid_loader, e, lossf, DEVICE, Central=False):
         Dicenary[f"accuracy"] += accuracy_score(out_logits.cpu().detach().numpy(), Y.type(int64).cpu().detach().numpy())
         Dicenary[f"f1score"] += f1_score(out_logits.cpu().detach().numpy(), Y.type(int64).cpu().detach().numpy(), average="weighted")
         Dicenary[f"precision"] += precision_score(out_logits.cpu().detach().numpy(), Y.type(int64).cpu().detach().numpy(), average="weighted")
+        
         length += 1
     
     return {"loss":losses/length, 'accuracy': Dicenary["accuracy"]/length , "f1score":Dicenary["f1score"]/length}
